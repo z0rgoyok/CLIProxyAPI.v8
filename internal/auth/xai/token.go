@@ -1,13 +1,12 @@
 package xai
 
 import (
-	"encoding/json"
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-	"time"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 )
 
@@ -50,68 +49,15 @@ func (ts *TokenStorage) SaveTokenToFile(authFilePath string) error {
 		return fmt.Errorf("xai token storage: merge metadata: %w", errMerge)
 	}
 
-	file, err := os.CreateTemp(filepath.Dir(authFilePath), ".xai-token-*.tmp")
-	if err != nil {
-		return fmt.Errorf("xai token storage: create temporary token file: %w", err)
-	}
-	tempPath := file.Name()
-	defer func() {
-		_ = file.Close()
-		_ = os.Remove(tempPath)
-	}()
-	if errChmod := file.Chmod(0o600); errChmod != nil {
-		return fmt.Errorf("xai token storage: restrict temporary token file permissions: %w", errChmod)
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetIndent("", "  ")
+	if errEncode := encoder.Encode(data); errEncode != nil {
+		return fmt.Errorf("xai token storage: encode token file: %w", errEncode)
 	}
 
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "  ")
-	if err = encoder.Encode(data); err != nil {
-		return fmt.Errorf("xai token storage: write token file: %w", err)
-	}
-	if errSync := file.Sync(); errSync != nil {
-		return fmt.Errorf("xai token storage: sync temporary token file: %w", errSync)
-	}
-	if errClose := file.Close(); errClose != nil {
-		return fmt.Errorf("xai token storage: close temporary token file: %w", errClose)
-	}
-	if errRename := os.Rename(tempPath, authFilePath); errRename != nil {
-		return fmt.Errorf("xai token storage: replace token file: %w", errRename)
+	if errWrite := misc.WriteFileAtomic(authFilePath, buf.Bytes(), 0o600); errWrite != nil {
+		return fmt.Errorf("xai token storage: write token file: %w", errWrite)
 	}
 	return nil
-}
-
-// CredentialFileName returns the filename used for xAI credentials.
-func CredentialFileName(email, subject string) string {
-	email = sanitizeFileSegment(email)
-	if email != "" {
-		return fmt.Sprintf("xai-%s.json", email)
-	}
-	subject = sanitizeFileSegment(subject)
-	if subject != "" {
-		return fmt.Sprintf("xai-%s.json", subject)
-	}
-	return fmt.Sprintf("xai-%d.json", time.Now().UnixMilli())
-}
-
-func sanitizeFileSegment(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	var b strings.Builder
-	for _, r := range value {
-		switch {
-		case r >= 'a' && r <= 'z':
-			b.WriteRune(r)
-		case r >= 'A' && r <= 'Z':
-			b.WriteRune(r)
-		case r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case r == '@' || r == '.' || r == '_' || r == '-':
-			b.WriteRune(r)
-		default:
-			b.WriteRune('-')
-		}
-	}
-	return strings.Trim(b.String(), "-")
 }
